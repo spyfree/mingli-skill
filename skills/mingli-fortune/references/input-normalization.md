@@ -4,7 +4,7 @@
 
 - For a full consultation, collect:
   - `date`: `YYYY-MM-DD`, the calendar date as written on the birth record. Never pre-adjust it — see [Day Boundary](#day-boundary-2300-换日).
-  - clock time: exact `HH:MM` if possible, otherwise a named 时辰. This feeds the tool parameters `time_index` and, when correcting, `birth_hour` / `birth_minute`. There is no `time` parameter.
+  - clock time: exact `HH:MM` if possible, otherwise a named 时辰. This feeds the tool parameters `time_index` and, whenever known, `birth_hour` / `birth_minute`. There is no `time` parameter.
   - `gender`: the value the chart engine expects, usually `男` or `女` — see [Gender](#gender).
   - `calendar`: `solar` by default; use `lunar` only when the user explicitly gives 农历
   - `is_leap_month`: ask only when the user explicitly gives a lunar leap month
@@ -30,12 +30,12 @@ The engine needs a binary value because 大运 direction derives from it (阳男
 - Default `format` to `json` for internal reasoning.
 - If birthplace is unknown, assume:
   - timezone conceptually `Asia/Shanghai`
-  - `longitude=120.0`
+  - `utc_offset=8`, `use_solar_time=false` and no inferred coordinates
   - no location-based correction claimed
 
 ## Time Mapping
 
-Derive `time_index` from the time you will **actually use for the chart** — the 真太阳时-corrected time when correction is on, the clock time when it is off. Read [Chart Consistency Contract](#chart-consistency-contract) before filling this in.
+Derive `time_index` from the **original local clock time**, including when solar correction is on. Read [Chart Consistency Contract](#chart-consistency-contract) before filling this in.
 
 | time_index | Time range | 时辰 |
 | --- | --- | --- |
@@ -83,90 +83,53 @@ Solar-time correction can move the date across this boundary in either direction
 
 The cross-validation mechanism in `SKILL.md` ("when Ziwei and Bazi agree, raise confidence") is only valid if both charts come from the **same instant under the same conventions**. If Ziwei runs on 真太阳时 while Bazi runs on clock time, the two charts describe different people — and the resulting divergence gets misread as a school-level disagreement, silently lowering confidence for the wrong reason. This failure is invisible in the output.
 
-Fix these three things once, before the first chart call, and reuse them for every call in the consultation:
+Use one recorded calendar date and local clock for every natal and fortune call.
+Keep the recorded `birth_date` and original `time_index` even across midnight.
+If the clock time is known, always send both `birth_hour` and `birth_minute`.
+With only a named period, omit both fields. State when the instant of a solar term
+falls inside that period and the year or month pillar is uncertain.
 
-1. **One time basis.** Decide correction on or off once, and apply that decision to Ziwei *and* Bazi. Never to one only.
-2. **One `time_index`.** Derive it from the basis chosen in (1). Do not compute `time_index` from the clock time and also pass `use_solar_time=true` — that combination is self-contradictory, and if the engine honors `time_index` the correction silently no-ops for 命宫 placement, the most consequential field in the Ziwei chart.
-3. **One `date`.** The calendar date from the record, unless correction moved it across midnight.
-
-Record the basis in `排盘口径与置信度`: clock time, corrected time, the 时辰 actually used, and whether the two differ.
-
-If a chart tool turns out not to accept the solar-time parameters, do **not** fall back to clock time for that system. Derive `time_index` from the corrected time yourself so both systems land on the same 时辰, and say that the 时柱 and 宫位 rest on a manually corrected 时辰.
+Pass `utc_offset` as hours east of UTC at the birthplace on the date of birth,
+including historical daylight saving time. It can be fractional. Confirm uncertain
+offsets with the user. If the tool lacks this input and the offset matters, explain
+the limitation before drawing conclusions.
 
 ## Solar-Time Correction
 
-Enable 真太阳时 correction only when all of the following hold:
-
-- a known birthplace or longitude
-- an exact clock time, or at least a reliable hour
-- a case where 时辰-boundary precision matters
-
-When enabled, pass to **both** chart tools:
-
-- `longitude`
-- `birth_hour`
-- `birth_minute`
-- `use_solar_time=true`
-
-and set `time_index` from the corrected time, per the consistency contract above.
-
-Approximate the correction as:
-
-```
-平太阳时 ≈ 钟表时 − (标准经线经度 − 出生地经度) × 4 分钟
-真太阳时 ≈ 平太阳时 + 均时差
-```
-
-For China Standard Time the 标准经线 is `120°E`. 均时差 swings roughly ±16 minutes across the year, so a hand estimate is only good to about a quarter hour — never claim exact correction from a manual calculation near a 时辰 boundary.
-
-Handle these cases explicitly:
-
-- **Far-west China** (Xinjiang, Tibet, Gansu, Qinghai): the shift reaches one to two hours and routinely moves the 时辰. Ürümqi (≈87.6°E) is about −130 minutes, so a 15:30 clock birth is ≈13:20 真太阳时 — 未时, not 申时.
-- **Correction crossing midnight backwards.** A 00:20 clock birth in Ürümqi corrects to ≈22:10 on the *previous* day: 亥时 of `date − 1`, not 早子时 of `date`. Both `date` and `time_index` change. State this explicitly and re-confirm with the user before continuing.
-- **Correction crossing 23:00 forwards** puts the birth into 晚子时. Apply the Day Boundary rules to the corrected time, not the clock time.
-- **Boundary inside the 均时差 margin.** If the corrected time lands within about 15 minutes of a 时辰 boundary, treat both adjacent 时辰 as live and report which conclusions are stable across them.
-- **Non-China birthplaces**: use that zone's own standard meridian, not 120°E.
-- If the user knows only a broad window, do not claim correction at all.
-- If correction changes the 时辰, say so in `排盘口径与置信度`. This is the single most consequential normalization step.
+Only enable correction with a known longitude and reliable time. The server uses
+the recorded instant for year and month, then corrects day and hour for longitude,
+equation of time and date rollover. Inspect `birth_clock.civil`, `birth_clock.chart`
+and `birth_clock.time_index` in both results. Describe any change of day or period.
+When the two results disagree on the time basis, pause cross-validation and clarify.
+Never apply a second adjustment. Use the corrected chart date when checking the
+day pillar near 23:00. With an older server, disclose missing precision.
 
 ## Suggested Base Calls
 
-Read the parameter schema from the server's `tools/list` before the first call of a session and follow it wherever it differs from these examples. Discovery is free and authoritative; a guessed parameter name wastes a metered call.
-
-Correction on. Note that `time_index` comes from the corrected time (15:30 at 100°E ≈ 14:10 → 未时 → `7`), not from the clock time:
-
-```json
-{
-  "date": "1990-10-21",
-  "time_index": 7,
-  "gender": "女",
-  "calendar": "solar",
-  "format": "json",
-  "language": "zh-CN",
-  "longitude": 100.0,
-  "birth_hour": 15,
-  "birth_minute": 30,
-  "use_solar_time": true
-}
-```
-
-Correction off — no longitude, no `birth_hour` / `birth_minute`, and `time_index` from the clock time (15:30 → 申时 → `8`):
+Read `tools/list` before the first chart call. The following examples use the
+current JSON schema. First, a local 15:30 birth with correction enabled.
 
 ```json
-{
-  "date": "1990-10-21",
-  "time_index": 8,
-  "gender": "女",
-  "calendar": "solar",
-  "format": "json"
-}
+{"birth_date":"1990-10-21","time_index":8,"gender":"女","calendar":"solar","format":"json","longitude":100.0,"utc_offset":8,"birth_hour":15,"birth_minute":30,"use_solar_time":true}
 ```
 
-Pass the same `date`, `time_index`, `gender`, `calendar`, and solar-time basis to `get_ziwei_chart` and `get_bazi_chart`.
+New York, winter, local noon, without correction.
+
+```json
+{"birth_date":"2024-02-04","time_index":6,"gender":"男","calendar":"solar","format":"json","utc_offset":-5,"birth_hour":12,"birth_minute":0,"use_solar_time":false}
+```
+
+Named period only, with a fractional UTC offset.
+
+```json
+{"birth_date":"1990-10-21","time_index":6,"gender":"女","calendar":"solar","format":"json","utc_offset":5.5,"use_solar_time":false}
+```
+
+Pass the same `birth_date`, `time_index`, `gender`, `calendar`, and solar-time basis to `get_ziwei_chart` and `get_bazi_chart`.
 
 For fortune tools (`get_ziwei_fortune`, `get_bazi_fortune`):
 
-- Pass `query_date` when the user asks about a specific year or date.
+- Pass `query_year` for a calendar year or `query_date` for a specific day.
 - Otherwise use the current date and say the fortune reading is anchored to that date.
 - Pass the same natal basis as the chart calls.
 

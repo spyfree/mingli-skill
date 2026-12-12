@@ -49,9 +49,9 @@ Prefer `json` tool output for internal reasoning; use `markdown` only when the u
 
 - For a full reading, collect: birth date, birth time (`HH:MM` if available), gender used by the system, calendar type (`solar` or `lunar`), leap-month flag when relevant, and birthplace or longitude if known.
 - If the user asks for a complete reading but does not know the birth time, ask one concise follow-up question. If the time remains unknown, offer a reduced-confidence reading and say palace- and fortune-based conclusions may shift.
-- Decide 真太阳时 correction **once**, then apply the same time basis to Ziwei and Bazi. When the user gives a city or longitude plus an exact clock time, pass `birth_hour`, `birth_minute`, `longitude`, and `use_solar_time=true` to *both* chart tools, and derive `time_index` from the corrected time rather than the clock time. Running one system on corrected time and the other on clock time produces two charts of different people and silently corrupts the cross-validation in step 3.
-- If birthplace is unknown, default to `Asia/Shanghai` and `longitude=120.0`, and state that no location-specific correction was applied.
-- For a 23:00–23:59 birth, pass the calendar date unchanged and let `time_index=12` carry the 晚子时 semantics — never advance the date yourself. Then check the returned 日柱 to see which 换日 convention the engine used, and say so.
+- Use the recorded `birth_date` and local clock `time_index` on both chart tools. Send `birth_hour` and `birth_minute` together when known. Pass `utc_offset` for the birthplace at birth including daylight saving time, even when solar correction is off.
+- Send `longitude` and `use_solar_time=true` when correction is requested with reliable location and time. The server handles the date rollover. Verify the returned `birth_clock` before comparing charts. With unknown location disclose the UTC+8 assumption and disable correction.
+- Keep 23:xx as period 12 of the recorded date. Describe any change of date or period in the returned chart.
 - Read `references/input-normalization.md` for the chart-consistency contract, `time_index` mapping, day-boundary rules, gender handling, default assumptions, and ambiguity handling.
 
 ### 2. Choose The Tool Set

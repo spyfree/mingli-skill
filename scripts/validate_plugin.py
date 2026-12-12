@@ -172,6 +172,22 @@ def check_commands() -> None:
             fail(f"{cmd.relative_to(ROOT)}: frontmatter has no description")
 
 
+def check_clock_examples() -> None:
+    doc = ROOT / "skills/mingli-fortune/references/input-normalization.md"
+    blocks = re.findall(r"```json\n(.*?)\n```", doc.read_text(encoding="utf-8"), re.S)
+    if len(blocks) < 3:
+        fail("missing local, overseas or period-only examples")
+    for block in blocks:
+        args = json.loads(block)
+        hour, minute = args.get("birth_hour"), args.get("birth_minute")
+        if (hour is None) != (minute is None) or "utc_offset" not in args:
+            fail("clock examples need a UTC offset and paired hour/minute")
+        if hour is not None and args.get("time_index") != (hour + 1) // 2:
+            fail("time_index must be derived from the recorded local hour")
+        if args.get("use_solar_time") and ("longitude" not in args or hour is None):
+            fail("solar correction needs an exact time and longitude")
+
+
 def main() -> int:
     check_all_json_parses()
 
@@ -188,6 +204,7 @@ def main() -> int:
     check_skills()
     check_reference_links()
     check_commands()
+    check_clock_examples()
 
     if errors:
         print(f"validate_plugin: {len(errors)} problem(s)\n", file=sys.stderr)
